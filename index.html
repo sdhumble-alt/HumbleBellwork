@@ -163,6 +163,8 @@ input[type=checkbox] { width: 15px; height: 15px; cursor: pointer; flex-shrink: 
 .day-table td:first-child { text-align: left; font-weight: 600; }
 .day-table td .d { color: #64748b; font-weight: 400; margin-left: 4px; }
 .day-table tr.off td:first-child { color: #94a3b8; text-decoration: line-through; }
+.day-table tr.nc-row td { border-top: none; padding-top: 0; text-align: left; }
+.day-table tr.nc-row input { width: 100%; box-sizing: border-box; }
 
 /* Logo */
 .logo-row { display: flex; align-items: center; gap: 10px; }
@@ -355,7 +357,7 @@ input[type=checkbox] { width: 15px; height: 15px; cursor: pointer; flex-shrink: 
       <button class="hdr-btn" onclick="resetSettings()" title="Restore default settings (keeps logo &amp; week number)"><i class="ti ti-restore"></i> Reset</button>
       <button class="hdr-btn" onclick="savePdf()" title="Save as PDF"><i class="ti ti-file-type-pdf"></i> Save PDF</button>
       <button class="hdr-btn primary" onclick="printSheet()" title="Print"><i class="ti ti-printer"></i> Print</button>
-      <div class="toolbar-ver">V 1.1.2 &mdash; 2026-11-20</div>
+      <div class="toolbar-ver">V 1.1.3 &mdash; 2026-12-11</div>
     </div>
   </header>
 
@@ -397,11 +399,7 @@ input[type=checkbox] { width: 15px; height: 15px; cursor: pointer; flex-shrink: 
               <thead><tr><th>Day</th><th title="Grey out this day">No Class</th><th title="Show your logo in this day's stamp box">Reward</th></tr></thead>
               <tbody id="dayRows"></tbody>
             </table>
-            <div class="field-row" style="margin-top:10px">
-              <label for="noClassText">No class label</label>
-              <input type="text" id="noClassText">
-            </div>
-            <div class="hint" id="rewardHint"></div>
+            <div class="hint" id="rewardHint" style="margin-top:10px"></div>
           </div>
         </div>
 
@@ -643,7 +641,6 @@ const DEFAULTS = {
   marginLink: true,
   logoOp: 0.6,
   rewardDays: [false, false, false, false, false],
-  noClassText: 'No Class',
   font: 'Arial',
   fontScale: '1',
   headerStyle: 'solid',
@@ -659,7 +656,7 @@ const DEFAULTS = {
     '**Inconsistent** (50%) You only did Bellwork about half the days and/or your answers were often too short, off-topic, or didn’t show much thinking.',
     '**No Engagement** (0%) You rarely did Bellwork, or your answers were missing, copied from someone else, or completely off-topic.'
   ].join('\n'),
-  noClass: { week: '', days: [false, false, false, false, false] },
+  noClass: { week: '', days: [false, false, false, false, false], texts: ['', '', '', '', ''] },
 };
 
 let S = loadSettings();
@@ -685,6 +682,8 @@ function migrate(saved) {
     if (Array.isArray(d) ? (Array.isArray(v) && v.length === d.length) : typeof v === typeof d) base[k] = v;
   });
   if (!base.noClass || !Array.isArray(base.noClass.days) || base.noClass.days.length !== 5) base.noClass = JSON.parse(JSON.stringify(DEFAULTS.noClass));
+  if (!Array.isArray(base.noClass.texts) || base.noClass.texts.length !== 5) base.noClass.texts = ['', '', '', '', ''];
+  base.noClass.texts = base.noClass.texts.map(t => typeof t === 'string' ? t : '');
   if (!['notes', 'custom', 'rubric', 'blank'].includes(base.filler)) base.filler = base.filler === 'extend' ? 'notes' : DEFAULTS.filler;
   if (base.cols === 2) base.pages = 1;
   base.margins = base.margins.map((m, i) => clampMargin(m, DEFAULTS.margins[i]));
@@ -740,13 +739,19 @@ function weekDates() { return DAY_NAMES.map((_, i) => addDays(monday, i)); }
 function noClassDays() {
   return (S.noClass && S.noClass.week === toISO(monday)) ? S.noClass.days : [false, false, false, false, false];
 }
+// Each No Class day can have its own text; blank means use the default label.
+function noClassTexts() {
+  return (S.noClass && S.noClass.week === toISO(monday) && S.noClass.texts) ? S.noClass.texts : ['', '', '', '', ''];
+}
+const NO_CLASS_TEXT = 'No Class';
+function noClassLabel(i) { return noClassTexts()[i].trim() || NO_CLASS_TEXT; }
 
 /* ════════════════════════════════════════════════
    UI BINDING
    ════════════════════════════════════════════════ */
 const $ = id => document.getElementById(id);
 
-const SIMPLE_KEYS = ['title', 'noClassText', 'reminderText', 'rubricTitle', 'rubricText', 'customTitle', 'customText', 'ruling', 'spacing', 'ruleColor', 'filler', 'font', 'fontScale'];
+const SIMPLE_KEYS = ['title','reminderText', 'rubricTitle', 'rubricText', 'customTitle', 'customText', 'ruling', 'spacing', 'ruleColor', 'filler', 'font', 'fontScale'];
 const CHECK_KEYS = ['showPeriod', 'showDates', 'showWeek'];
 
 // Put the current settings into the side panel's inputs.
@@ -873,13 +878,16 @@ function syncUI() {
   $('rangePill').textContent = `${DAY_NAMES[0]} ${md(dates[0])}  to  ${DAY_NAMES[4]} ${md(dates[4])}`;
 
   // Day rows
-  const nc = noClassDays();
+  const nc = noClassDays(), ncTexts = noClassTexts();
   $('dayRows').innerHTML = DAY_NAMES.map((n, i) => `
     <tr class="${nc[i] ? 'off' : ''}">
       <td>${n}<span class="d">${md(dates[i])}</span></td>
       <td><input type="checkbox" ${nc[i] ? 'checked' : ''} onchange="toggleNoClass(${i}, this.checked)" aria-label="${n} no class"></td>
       <td><input type="checkbox" ${S.rewardDays[i] ? 'checked' : ''} ${S.stampMode === 'none' || nc[i] ? 'disabled' : ''} onchange="toggleReward(${i}, this.checked)" aria-label="${n} reward"></td>
-    </tr>`).join('');
+    </tr>${nc[i] ? `
+    <tr class="nc-row">
+      <td colspan="3"><input type="text" value="${esc(ncTexts[i])}" placeholder="${NO_CLASS_TEXT}" oninput="setNoClassText(${i}, this.value)" aria-label="${n} no class text"></td>
+    </tr>` : ''}`).join('');
   $('rewardHint').textContent = S.stampMode === 'none' ? 'Reward days need stamp boxes turned on.' : 'No Class days are reset when you change weeks.';
 
   // Logo thumb
@@ -896,7 +904,15 @@ function syncUI() {
 
 function toggleNoClass(i, on) {
   const days = noClassDays().slice(); days[i] = on;
-  S.noClass = { week: toISO(monday), days }; commit();
+  // A newly ticked day starts out saying "No Class"; you can change it in its box.
+  const texts = noClassTexts().slice(); if (on) texts[i] = NO_CLASS_TEXT;
+  S.noClass = { week: toISO(monday), days, texts }; commit();
+}
+// Updates the sheet as you type without rebuilding the day list (keeps the cursor in the box).
+function setNoClassText(i, v) {
+  const texts = noClassTexts().slice(); texts[i] = v;
+  S.noClass = { week: toISO(monday), days: noClassDays().slice(), texts };
+  saveSettings(); render();
 }
 function toggleReward(i, on) { S.rewardDays = S.rewardDays.slice(); S.rewardDays[i] = on; commit(); }
 
@@ -1016,7 +1032,7 @@ function headerHTML(dates, compact) {
 function stampRowHTML(dates, nc) {
   return `<div class="stamp-row">${DAY_NAMES.map((n, i) => {
     const off = nc[i];
-    const inner = off ? `<div class="nc-mini">${esc(S.noClassText)}</div>` : (S.rewardDays[i] ? rewardMark() : '');
+    const inner = off ? `<div class="nc-mini">${esc(noClassLabel(i))}</div>` : (S.rewardDays[i] ? rewardMark() : '');
     return `<div class="sc ${off ? 'off' : ''}"><div class="sc-label">${n}${S.showDates ? ' ' + md(dates[i]) : ''}</div><div class="sc-box">${inner}</div></div>`;
   }).join('')}</div>`;
 }
@@ -1042,7 +1058,7 @@ function dayHTML(i, dates, nc, span) {
   const stamp = S.stampMode === 'box'
     ? `<div class="stamp-in ${S.stampPos === 'bottom' ? 'at-bottom' : ''}">${!off && S.rewardDays[i] ? rewardMark() : ''}</div>` : '';
   const rem = (!off && S.reminderMode === 'box' && S.reminderText.trim()) ? `<div class="reminder-in">${esc(S.reminderText)}</div>` : '';
-  const nct = off ? `<div class="nc-text"><span>${esc(S.noClassText)}</span></div>` : '';
+  const nct = off ? `<div class="nc-text"><span>${esc(noClassLabel(i))}</span></div>` : '';
   const date = S.showDates ? `<span class="dt">${md(dates[i])}</span>` : '';
   return `<div class="day lbl-${S.labelStyle} ${off ? 'off' : ''}" ${span > 1 ? `style="grid-row: span ${span}"` : ''}>
     <div class="day-label">${DAY_NAMES[i]}${date}</div>
